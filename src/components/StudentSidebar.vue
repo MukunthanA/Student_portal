@@ -1,0 +1,547 @@
+<template>
+  <div>
+    <!-- Overlay (mobile only) -->
+    <div
+      v-if="isOpen"
+      class="overlay"
+      @click="$emit('close')"
+    ></div>
+
+    <!-- Sidebar -->
+    <aside
+      class="sidebar"
+      :class="{ active: isOpen }"
+    >
+
+      <!-- Logo -->
+      <div class="logo-area">
+        <div class="logo-icon">
+          <i class="bi bi-shield-fill-check"></i>
+        </div>
+
+        <div class="logo-text">
+  <h2>{{ schoolName }}</h2>
+  <p>Learn • Grow • Excel</p>
+</div>
+
+        <!-- Close button (mobile only) -->
+        <button class="close-btn" @click="$emit('close')">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+
+      <!-- Menu -->
+      <div class="menu">
+
+        <div
+  v-for="item in menuItems"
+  :key="item.path"
+  class="menu-item"
+  :class="{ active: isActive(item.path) }"
+  @click="go(item.path)"
+>
+  <span class="icon">
+    <i :class="item.icon"></i>
+  </span>
+
+  <span class="menu-label">
+    {{ item.label }}
+  </span>
+
+  <!-- Unseen Count -->
+  <span
+    v-if="getUnreadCount(item.path) > 0"
+    class="unread-badge"
+  >
+    {{ getUnreadCount(item.path) > 99 ? "99+" : getUnreadCount(item.path) }}
+  </span>
+</div>
+
+        <hr>
+
+        <div
+          v-for="item in secondaryItems"
+          :key="item.path"
+          class="menu-item"
+          :class="{ active: isActive(item.path) }"
+          @click="go(item.path)"
+        >
+          <span class="icon"><i :class="item.icon"></i></span>
+          <span>{{ item.label }}</span>
+        </div>
+
+      </div>
+
+      <!-- Bottom -->
+      <div class="bottom-menu">
+
+       
+
+        <div
+  class="menu-item logout-item"
+  @click="logout"
+>
+          <span class="icon"><i class="bi bi-box-arrow-right"></i></span>
+          <span>Logout</span>
+        </div>
+
+      </div>
+
+    </aside>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, onBeforeUnmount } from "vue";
+import { useRouter, useRoute } from "vue-router";
+
+import BASE_API from "../config/api.js";
+
+defineProps({
+  isOpen: Boolean
+});
+
+const emit = defineEmits(["close"]);
+
+const router = useRouter();
+const route = useRoute();
+const schoolName = ref("School Portal");
+const unreadCounts = ref({
+  homework: 0,
+  classTest: 0,
+  complaints: 0
+});
+
+let unreadInterval = null;
+const menuItems = [
+  { path: "/dashboard", icon: "bi bi-house-fill", label: "Home" },
+  { path: "/attendance", icon: "bi bi-calendar-check-fill", label: "Attendance" },
+  { path: "/StudentTimetable", icon: "bi bi-clock-fill", label: "Time Table" },
+  { path: "/StudentFees", icon: "bi bi-currency-rupee", label: "Fee Details" },
+{
+  path: "/StudentHomework",
+  icon: "bi bi-book-fill",
+  label: "Homework",
+  badge: "homework"
+},
+{
+  path: "/ClassTest",
+  icon: "bi bi-clipboard2-pulse",
+  label: "Test",
+  badge: "classTest"
+},
+{
+  path: "/StudentComplaint",
+  icon: "bi bi-file-earmark-text-fill",
+  label: "Complaints",
+  badge: "complaints"
+},
+  { path: "/StudentNoticeboard", icon: "bi bi-megaphone-fill", label: "Notice Board" },
+  { path: "/ExamTimetable", icon: "bi bi-calendar-event-fill", label: "Exam Time Table" },
+  { path: "/ExamResult", icon: "bi bi-file-pdf-fill", label: "Exam Result" },
+  { path: "/StudentAchievements", icon: "bi bi-trophy-fill", label: "Achievements" },
+  { path: "/StudentTransport", icon: "bi bi-bus-front-fill", label: "Transport" },
+  { path: "/StudentProfile", icon: "bi bi-person-circle", label: "Profile" },
+  
+];
+
+function getUnreadCount(path) {
+  if (path === "/StudentHomework") {
+    return unreadCounts.value.homework;
+  }
+
+  if (path === "/ClassTest") {
+    return unreadCounts.value.classTest;
+  }
+
+  if (path === "/StudentComplaint") {
+    return unreadCounts.value.complaints;
+  }
+
+  return 0;
+}
+
+async function fetchUnreadCounts() {
+  try {
+    const token = localStorage.getItem("student_token");
+    const studentId = localStorage.getItem("student_id");
+
+    if (!token || !studentId) {
+      return;
+    }
+
+    const response = await fetch(
+      `${BASE_API}student/get_unseen_counts.php`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Student-Id": studentId
+        }
+      }
+    );
+
+    const data = await response.json();
+
+    console.log("Sidebar unseen counts:", data);
+
+    if (data.success) {
+      unreadCounts.value = {
+        homework: Number(data.homework || 0),
+        classTest: Number(data.class_test || 0),
+        complaints: Number(data.complaints || 0)
+      };
+    }
+  } catch (error) {
+    console.error("Failed to load unseen counts:", error);
+  }
+}
+async function fetchSchoolName() {
+
+  try {
+
+    const token = localStorage.getItem("student_token");
+    const studentId = localStorage.getItem("student_id");
+
+    const response = await fetch(`${BASE_API}settings/get.php`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Student-Id": studentId
+      }
+    });
+
+    const data = await response.json();
+
+    if (data.success && data.settings) {
+
+      const name = data.settings.school_name;
+
+      if (name && name.trim() !== "") {
+        schoolName.value = name;
+      }
+
+    }
+
+  } catch (error) {
+
+    console.error("Failed to load school name:", error);
+
+  }
+
+}
+onMounted(() => {
+  fetchSchoolName();
+  fetchUnreadCounts();
+
+  // Optional: refresh badge counts every 30 seconds
+  unreadInterval = setInterval(() => {
+    fetchUnreadCounts();
+  }, 30000);
+});
+
+onBeforeUnmount(() => {
+  if (unreadInterval) {
+    clearInterval(unreadInterval);
+  }
+});
+// Highlights the menu item matching the current route.
+// startsWith so nested routes (e.g. /homework/1) still light up "Homework".
+function isActive(path) {
+  return route.path === path || route.path.startsWith(path + "/");
+}
+
+async function go(path) {
+
+  // Mark section as seen
+  if (
+    path === "/StudentHomework" ||
+    path === "/ClassTest" ||
+    path === "/StudentComplaint"
+  ) {
+    await markAsSeen(path);
+  }
+
+  router.push(path);
+  emit("close");
+}
+async function markAsSeen(path) {
+  let type = "";
+
+  if (path === "/StudentHomework") {
+    type = "homework";
+  } else if (path === "/ClassTest") {
+    type = "class_test";
+  } else if (path === "/StudentComplaint") {
+    type = "complaints";
+  }
+
+  if (!type) return;
+
+  try {
+    const token = localStorage.getItem("student_token");
+    const studentId = localStorage.getItem("student_id");
+
+    const response = await fetch(
+      `${BASE_API}student/mark_sidebar_seen.php`,
+      {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "Student-Id": studentId
+        },
+
+        body: JSON.stringify({
+          type: type
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    if (data.success) {
+
+      if (type === "homework") {
+        unreadCounts.value.homework = 0;
+      }
+
+      if (type === "class_test") {
+        unreadCounts.value.classTest = 0;
+      }
+
+      if (type === "complaints") {
+        unreadCounts.value.complaints = 0;
+      }
+    }
+
+  } catch (error) {
+    console.error("Mark sidebar seen error:", error);
+  }
+}
+
+function logout() {
+  localStorage.removeItem("student");
+  localStorage.removeItem("student_token");
+  router.push("/");
+}
+</script>
+
+<style scoped>
+
+* {
+  box-sizing: border-box;
+  font-family: Inter, sans-serif;
+}
+
+.overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, .35);
+  z-index: 999;
+}
+
+.sidebar {
+  width: 260px;
+  height: 100vh;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 6px 0 20px rgba(0, 0, 0, .08);
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  overflow: hidden;
+
+  /* Mobile default: hidden off-canvas */
+  transform: translateX(-100%);
+  transition: transform .28s ease;
+}
+
+.sidebar.active {
+  transform: translateX(0);
+}
+
+.logo-area {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 18px 18px;
+  position: relative;
+}
+
+.logo-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #2563eb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: #fff;
+}
+
+.logo-text h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #2563eb;
+}
+
+.logo-text p {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #8b8b8b;
+}
+
+.close-btn {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: #f3f5f9;
+  color: #5b6b85;
+  border-radius: 10px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.menu {
+  flex: 1;
+  overflow: auto;
+  padding: 5px 12px;
+}
+
+.menu::-webkit-scrollbar {
+  display: none;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 14px;
+  cursor: pointer;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #283046;
+  transition: .25s;
+}
+
+.menu-item:hover {
+  background: #eef4ff;
+  color: #2563eb;
+}
+
+.menu-item.active {
+  background: #eaf2ff;
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.icon {
+  width: 22px;
+  display: flex;
+  justify-content: center;
+  font-size: 18px;
+}
+
+hr {
+  border: none;
+  height: 1px;
+  background: #ececec;
+  margin: 14px 0;
+}
+
+.bottom-menu {
+  padding: 10px 12px 18px;
+  border-top: 1px solid #ececec;
+}
+
+.bottom-menu .menu-item {
+  margin-bottom: 4px;
+}
+
+/* ================= DESKTOP: always visible, no overlay ================= */
+
+@media (min-width: 901px) {
+  .sidebar {
+    transform: translateX(0) !important;
+  }
+
+  .overlay {
+    display: none !important;
+  }
+
+  .close-btn {
+    display: none !important;
+  }
+}
+
+/* ================= MOBILE: hamburger-driven slide-in ================= */
+
+@media (max-width: 900px) {
+  .close-btn {
+    display: flex;
+  }
+}
+
+.logout-item {
+  color: #dc2626;
+  font-weight: 600;
+  background-color: #ff97976a;
+}
+
+.logout-item .icon {
+  color: #dc2626;
+}
+
+.logout-item:hover {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.logout-item:hover .icon {
+  color: #dc2626;
+}
+.menu-label {
+  flex: 1;
+}
+
+.unread-badge {
+  min-width: 21px;
+  height: 21px;
+  padding: 0 6px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  border-radius: 20px;
+
+  background: #ef4444;
+  color: #fff;
+
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+
+  margin-left: auto;
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.25);
+}
+
+.menu-item.active .unread-badge {
+  background: #2563eb;
+}
+</style>
