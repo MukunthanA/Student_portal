@@ -21,7 +21,7 @@
         <div class="divider"></div>
 
         <!-- Student -->
-        <div class="student-wrapper">
+        <div ref="studentWrapperRef" class="student-wrapper">
 
           <div
             class="student"
@@ -127,6 +127,8 @@ const student = ref({
 
 const siblings = ref([]);
 const showDropdown = ref(false);
+const studentWrapperRef = ref(null);
+const loadingSiblings = ref(false);
 
 const defaultAvatar =
   "https://cdn-icons-png.flaticon.com/512/3135/3135715.png";
@@ -135,15 +137,18 @@ const defaultAvatar =
 /* -----------------------------------------
    Toggle Dropdown
 ----------------------------------------- */
-const toggleStudentDropdown = () => {
+const toggleStudentDropdown = async () => {
   showDropdown.value = !showDropdown.value;
+  if (showDropdown.value && !loadingSiblings.value) {
+    await loadSiblings();
+  }
 };
 
 
 /* -----------------------------------------
    Select Student
 ----------------------------------------- */
-const selectStudent = (selected) => {
+const selectStudent = async (selected) => {
 
     console.log(
         "SELECTED STUDENT:",
@@ -180,27 +185,73 @@ const selectStudent = (selected) => {
 
 
     // -----------------------------------------
-    // Update header
+    // Update stored student & header immediately
     // -----------------------------------------
 
-    student.value = {
+    let previousStored = {};
+    try {
+        previousStored = JSON.parse(localStorage.getItem("student") || "{}") || {};
+    } catch {
+        previousStored = {};
+    }
 
-        id:
-            selected.id,
-
-        student_code:
-            selected.student_code || "",
-
-        name:
-            selected.name || "",
-
-        grade:
-            selected.grade || "",
-
-        section:
-            selected.section || ""
-
+    const immediateStudent = {
+        ...previousStored,
+        id: selected.id,
+        student_id: selected.student_id,
+        student_code: selected.student_code || previousStored.student_code || "",
+        name: selected.name || "",
+        grade: selected.grade || "",
+        grade_name: selected.grade || "",
+        grade_id: selected.grade_id || "",
+        section: selected.section || "",
+        image: selected.image || "",
+        photo: selected.image || ""
     };
+
+    localStorage.setItem("student", JSON.stringify(immediateStudent));
+
+    student.value = {
+        id: selected.id,
+        student_code: selected.student_code || "",
+        name: selected.name || "",
+        grade: selected.grade || "",
+        section: selected.section || "",
+        image: selected.image || ""
+    };
+
+
+    // -----------------------------------------
+    // Fetch full student details before reload so
+    // all views reading localStorage.student get
+    // the switched sibling's complete details.
+    // -----------------------------------------
+
+    try {
+        const token =
+            localStorage.getItem("student_token") ||
+            localStorage.getItem("token") ||
+            localStorage.getItem("studentToken") ||
+            "";
+
+        if (token) {
+            const response = await fetch(`${BASE_API}student/get_student.php`, {
+                method: "GET",
+                headers: {
+                    Accept: "application/json",
+                    Authorization: `Bearer ${token}`,
+                    "Student-Id": selected.student_id
+                }
+            });
+
+            const result = await response.json();
+            if (result && result.success && result.student) {
+                localStorage.setItem("student", JSON.stringify(result.student));
+            }
+        }
+    } catch (error) {
+        console.warn("Could not prefetch selected student details:", error);
+    }
 
 
     // -----------------------------------------
@@ -238,7 +289,7 @@ const loadStudent = () => {
             localStorage.getItem("student_id");
 
         student.value = {
-            id: selectedStudentId || s.id || "",
+            id: s.id || selectedStudentId || "",
             student_code: s.student_code || "",
             name: s.name || s.student_name || "",
             grade:
@@ -278,6 +329,8 @@ const loadStudent = () => {
    Load Siblings
 ----------------------------------------- */
 const loadSiblings = async () => {
+
+    loadingSiblings.value = true;
 
     try {
 
@@ -461,7 +514,8 @@ const loadSiblings = async () => {
 
     const currentStudent =
         siblings.value.find(s =>
-            s.student_id === currentEncryptedId
+            s.student_id === currentEncryptedId ||
+            (result.current_student_id && String(s.id) === String(result.current_student_id))
         );
 
 
@@ -525,6 +579,9 @@ const loadSiblings = async () => {
         );
 
         siblings.value = [];
+    } finally {
+
+        loadingSiblings.value = false;
     }
 };
 /* -----------------------------------------
@@ -540,8 +597,7 @@ const handleImageError = (event) => {
 ----------------------------------------- */
 const handleOutsideClick = (event) => {
 
-  const wrapper =
-    document.querySelector(".student-wrapper");
+  const wrapper = studentWrapperRef.value;
 
   if (
     wrapper &&
@@ -870,6 +926,8 @@ onBeforeUnmount(() => {
     display:flex;
     align-items:center;
     gap:12px;
+    cursor:pointer;
+    user-select:none;
 }
 
 .avatar{
@@ -903,6 +961,11 @@ onBeforeUnmount(() => {
     font-size:13px;
     color:#666;
     margin-left:4px;
+    transition:transform 0.2s ease;
+}
+
+.arrow.rotate{
+    transform:rotate(180deg);
 }
 
 /* ================= MOBILE ================= */

@@ -136,4 +136,17 @@ const router = createRouter({
 
 });
 
+router.beforeEach((to, from, next) => {
+    const hasSession =
+        Boolean(localStorage.getItem("student_token")) &&
+        Boolean(localStorage.getItem("student_id"));
+
+    if (to.path !== "/" && !hasSession) {
+        next("/");
+        return;
+    }
+
+    next();
+});
+
 export default router;

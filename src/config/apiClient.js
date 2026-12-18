@@ -11,8 +11,20 @@ export default async function apiFetch(endpoint, options = {}) {
         ...(options.headers || {})
     };
 
-    return fetch(BASE_API + endpoint, {
+    const response = await fetch(BASE_API + endpoint, {
         ...options,
         headers
     });
+
+    if (response.status === 401) {
+        localStorage.removeItem("student_token");
+        localStorage.removeItem("student_id");
+        localStorage.removeItem("student");
+        localStorage.removeItem("student_code");
+        if (typeof window !== "undefined" && window.location.pathname !== "/") {
+            window.location.replace("/");
+        }
+    }
+
+    return response;
 }
