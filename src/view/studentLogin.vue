@@ -29,32 +29,47 @@
           </div>
         </div>
 
-        <!-- <div class="forgot-password" @click="showForgotPassword = true">
+        <div class="forgot-password" @click="openForgotPassword">
           Forgot Password?
-        </div> -->
+        </div>
 
         <button class="login-btn" @click="login" :disabled="loading">
           {{ loading ? 'Please Wait...' : 'Login' }}
         </button>
       </div>
 
-      <!-- Step 1: Enter Username -->
+      <!-- Step 1: Validate Student Code + Phone Number -->
       <div v-if="showForgotPassword && !otpSent && !otpVerified && !passwordResetStep">
-        <h2 class="form-title">Reset Password</h2>
-        <p class="form-subtitle">Enter your username to receive OTP</p>
-        
+        <h2 class="form-title">Forgot Password</h2>
+        <p class="form-subtitle">
+          Enter your Student Code and registered phone number to validate your account
+        </p>
+
         <div class="form-group">
-          <label>Username</label>
+          <label>Student Code</label>
           <input
             type="text"
-            v-model="resetUsername"
-            placeholder="Enter your username"
+            v-model="resetStudentCode"
+            placeholder="Enter your student code"
             @keyup.enter="sendOTP"
           />
         </div>
 
+        <div class="form-group">
+          <label>Registered Phone Number</label>
+          <input
+            type="tel"
+            v-model="resetPhone"
+            placeholder="Enter 10-digit registered phone number"
+            maxlength="15"
+            @keyup.enter="sendOTP"
+          />
+        </div>
+
+        <p v-if="forgotError" class="forgot-error">{{ forgotError }}</p>
+
         <button class="login-btn" @click="sendOTP" :disabled="otpLoading">
-          {{ otpLoading ? 'Sending...' : 'Send OTP' }}
+          {{ otpLoading ? 'Validating & Sending OTP...' : 'Validate & Send OTP' }}
         </button>
 
         <div class="back-to-login" @click="goBackToLogin">
@@ -62,11 +77,13 @@
         </div>
       </div>
 
-      <!-- Step 2: OTP Verification ONLY -->
-      <div v-if="otpSent && !otpVerified && !passwordResetStep">
+      <!-- Step 2: OTP Verification -->
+      <div v-if="showForgotPassword && otpSent && !otpVerified && !passwordResetStep">
         <h2 class="form-title">Verify OTP</h2>
-        <p class="form-subtitle">Enter the 6-digit OTP sent to your registered email</p>
-        
+        <p class="form-subtitle">
+          Enter the 6-digit OTP sent to {{ maskedEmail || 'your registered email' }}
+        </p>
+
         <div class="form-group">
           <label>OTP Code</label>
           <input
@@ -74,28 +91,44 @@
             v-model="otpCode"
             placeholder="Enter 6-digit OTP"
             maxlength="6"
+            inputmode="numeric"
+            @input="otpCode = otpCode.replace(/\D/g, '').slice(0, 6)"
             @keyup.enter="verifyOTP"
           />
         </div>
+
+        <p v-if="forgotError" class="forgot-error">{{ forgotError }}</p>
 
         <button class="login-btn" @click="verifyOTP" :disabled="otpVerifying">
           {{ otpVerifying ? 'Verifying...' : 'Verify OTP' }}
         </button>
 
+        <div
+          class="resend-otp"
+          :class="{ disabled: resendCooldown > 0 || otpLoading }"
+          @click="resendOTP"
+        >
+          {{
+            otpLoading
+              ? 'Sending...'
+              : resendCooldown > 0
+                ? `Resend OTP in ${resendCooldown}s`
+                : 'Resend OTP'
+          }}
+        </div>
+
         <div class="back-to-login" @click="goBackToLogin">
           ← Back to Login
-        </div>
-        
-        <div class="resend-otp" @click="resendOTP">
-          Resend OTP
         </div>
       </div>
 
       <!-- Step 3: Reset Password (Only after OTP Verified) -->
-      <div v-if="otpVerified && passwordResetStep">
+      <div v-if="showForgotPassword && otpVerified && passwordResetStep">
         <h2 class="form-title">Reset Password</h2>
-        <p class="form-subtitle">Enter your new password</p>
-        
+        <p class="form-subtitle">
+          Create a new password for {{ storedStudentCode }}
+        </p>
+
         <div class="form-group">
           <label>New Password</label>
           <div class="password-box">
@@ -126,6 +159,8 @@
           </div>
         </div>
 
+        <p v-if="forgotError" class="forgot-error">{{ forgotError }}</p>
+
         <button class="login-btn" @click="resetPassword" :disabled="resetLoading">
           {{ resetLoading ? 'Resetting...' : 'Reset Password' }}
         </button>
@@ -139,7 +174,7 @@
 </template>
 
 <script setup>
-import { ref } from "vue";
+import { ref, onBeforeUnmount } from "vue";
 import { useRouter } from "vue-router";
 import BASE_API from "../config/api";
 
@@ -154,12 +189,17 @@ const showPassword = ref(false);
 // Forgot Password fields
 const showForgotPassword = ref(false);
 const showResetPassword = ref(false);
-const resetUsername = ref("");
+const resetStudentCode = ref("");
+const resetPhone = ref("");
+const forgotError = ref("");
+const maskedEmail = ref("");
 const otpLoading = ref(false);
 const otpVerifying = ref(false);
 const otpSent = ref(false);
 const otpVerified = ref(false);
 const passwordResetStep = ref(false);
+const resendCooldown = ref(0);
+let resendTimer = null;
 
 // Reset Password fields
 const otpCode = ref("");
@@ -170,8 +210,8 @@ const showNewPassword = ref(false);
 const showConfirmPassword = ref(false);
 
 // Store data
-const storedUsername = ref("");
-const storedOtp = ref("");
+const storedStudentCode = ref("");
+const storedPhone = ref("");
 
 // ==============================================
 // LOGIN FUNCTION
@@ -317,17 +357,52 @@ const login = async () => {
     }
 };
 
+const clearResendTimer = () => {
+  if (resendTimer) {
+    clearInterval(resendTimer);
+    resendTimer = null;
+  }
+  resendCooldown.value = 0;
+};
+
+const startResendCooldown = () => {
+  clearResendTimer();
+  resendCooldown.value = 30;
+  resendTimer = setInterval(() => {
+    resendCooldown.value -= 1;
+    if (resendCooldown.value <= 0) {
+      clearResendTimer();
+    }
+  }, 1000);
+};
+
+onBeforeUnmount(() => {
+  clearResendTimer();
+});
+
+const openForgotPassword = () => {
+  forgotError.value = "";
+  resetStudentCode.value = mobile.value.trim();
+  resetPhone.value = "";
+  showForgotPassword.value = true;
+};
+
 // ==============================================
 // GO BACK TO LOGIN
 // ==============================================
 const goBackToLogin = () => {
+  clearResendTimer();
   showForgotPassword.value = false;
-  resetUsername.value = "";
+  showResetPassword.value = false;
+  resetStudentCode.value = "";
+  resetPhone.value = "";
+  forgotError.value = "";
+  maskedEmail.value = "";
   otpCode.value = "";
   newPassword.value = "";
   confirmPassword.value = "";
-  storedUsername.value = "";
-  storedOtp.value = "";
+  storedStudentCode.value = "";
+  storedPhone.value = "";
   otpSent.value = false;
   otpVerified.value = false;
   passwordResetStep.value = false;
@@ -335,171 +410,183 @@ const goBackToLogin = () => {
 };
 
 // ==============================================
-// SEND OTP FUNCTION
+// VALIDATE PHONE + STUDENT CODE & SEND OTP
 // ==============================================
-// const sendOTP = async () => {
-//   if (!resetUsername.value.trim()) {
-//     alert("Please enter your username");
-//     return;
-//   }
+const sendOTP = async () => {
+  forgotError.value = "";
+  const code = resetStudentCode.value.trim();
+  const digits = resetPhone.value.replace(/\D/g, "");
+  const normalizedPhone = digits.length > 10 ? digits.slice(-10) : digits;
 
-//   otpLoading.value = true;
-//   try {
-//     const response = await fetch(BASE_API + "auth/send-otp.php", {
-//       method: "POST",
-//       headers: { "Content-Type": "application/json" },
-//       body: JSON.stringify({
-//         username: resetUsername.value.trim()
-//       }),
-//     });
-//     const result = await response.json();
+  if (!code) {
+    forgotError.value = "Please enter your Student Code.";
+    return;
+  }
 
-//     if (result.success) {
-//       storedUsername.value = resetUsername.value.trim();
-//       storedOtp.value = result.debug_otp;
-//       otpSent.value = true; // Show OTP verification step
-      
-      
-//       alert("OTP sent successfully! Check your console for the OTP.");
-//     } else {
-//       alert(result.message || "Failed to send OTP. Please try again.");
-//     }
-//   } catch (error) {
-//     console.error("Send OTP Error:", error);
-//     alert("Server Connection Failed. Please check your internet connection.");
-//   } finally {
-//     otpLoading.value = false;
-//   }
-// };
+  if (normalizedPhone.length !== 10) {
+    forgotError.value = "Please enter a valid 10-digit registered phone number.";
+    return;
+  }
+
+  otpLoading.value = true;
+  try {
+    const response = await fetch(BASE_API + "auth/send-otp.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        student_code: code,
+        phone: normalizedPhone
+      }),
+    });
+    const result = await response.json();
+
+    if (result.success) {
+      storedStudentCode.value = result.student_code || code;
+      storedPhone.value = normalizedPhone;
+      maskedEmail.value = result.masked_email || "";
+      otpSent.value = true;
+      startResendCooldown();
+    } else {
+      forgotError.value = result.message || "Validation failed. Please check your Student Code and phone number.";
+    }
+  } catch (error) {
+    console.error("Send OTP Error:", error);
+    forgotError.value = "Server connection failed. Please try again.";
+  } finally {
+    otpLoading.value = false;
+  }
+};
 
 // ==============================================
 // VERIFY OTP FUNCTION
 // ==============================================
-// const verifyOTP = async () => {
-//   if (!otpCode.value.trim() || otpCode.value.length !== 6) {
-//     alert("Please enter a valid 6-digit OTP");
-//     return;
-//   }
+const verifyOTP = async () => {
+  forgotError.value = "";
+  const code = otpCode.value.replace(/\D/g, "").trim();
 
-//   otpVerifying.value = true;
-//   try {
-//     // Verify OTP locally for development
-//     if (otpCode.value.trim() === storedOtp.value) {
-//       otpVerified.value = true;
-//       passwordResetStep.value = true; // Show password reset
-//       alert("✅ OTP Verified! Please set your new password.");
-//       console.log("✅ OTP Verified Successfully!");
-//     } else {
-//       // You can also verify with backend
-//       const response = await fetch(BASE_API + "auth/verify-otp.php", {
-//         method: "POST",
-//         headers: { "Content-Type": "application/json" },
-//         body: JSON.stringify({
-//           username: storedUsername.value,
-//           otp: otpCode.value.trim()
-//         }),
-//       });
-//       const result = await response.json();
-      
-//       if (result.success) {
-//         otpVerified.value = true;
-//         passwordResetStep.value = true;
-//         alert("✅ OTP Verified! Please set your new password.");
-//       } else {
-//         alert(result.message || "Invalid OTP. Please try again.");
-//       }
-//     }
-//   } catch (error) {
-//     console.error("Verify OTP Error:", error);
-//     alert("Server Connection Failed. Please try again.");
-//   } finally {
-//     otpVerifying.value = false;
-//   }
-// };
+  if (code.length !== 6) {
+    forgotError.value = "Please enter a valid 6-digit OTP.";
+    return;
+  }
+
+  otpVerifying.value = true;
+  try {
+    const response = await fetch(BASE_API + "auth/verify-otp.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        student_code: storedStudentCode.value,
+        phone: storedPhone.value,
+        otp: code
+      }),
+    });
+    const result = await response.json();
+
+    if (result.success) {
+      otpVerified.value = true;
+      passwordResetStep.value = true;
+    } else {
+      forgotError.value = result.message || "Invalid or expired OTP. Please try again.";
+    }
+  } catch (error) {
+    console.error("Verify OTP Error:", error);
+    forgotError.value = "Server connection failed. Please try again.";
+  } finally {
+    otpVerifying.value = false;
+  }
+};
 
 // ==============================================
 // RESEND OTP FUNCTION
 // ==============================================
-// const resendOTP = async () => {
-//   if (!storedUsername.value) {
-//     alert("Please enter your username first");
-//     return;
-//   }
+const resendOTP = async () => {
+  if (resendCooldown.value > 0 || otpLoading.value) {
+    return;
+  }
 
-//   otpLoading.value = true;
-//   try {
-//     const response = await fetch(BASE_API + "auth/send-otp.php", {
-//       method: "POST",
-//       headers: { "Content-Type": "application/json" },
-//       body: JSON.stringify({
-//         username: storedUsername.value
-//       }),
-//     });
-//     const result = await response.json();
+  forgotError.value = "";
+  if (!storedStudentCode.value || !storedPhone.value) {
+    forgotError.value = "Please enter your Student Code and phone number first.";
+    return;
+  }
 
-//     if (result.success) {
-//       storedOtp.value = result.debug_otp;
-//       console.log("✅ New OTP Generated!");
-//       console.log("📱 Your new OTP is:", result.debug_otp);
-//       alert("New OTP sent! Check your console.");
-//     } else {
-//       alert(result.message || "Failed to resend OTP.");
-//     }
-//   } catch (error) {
-//     console.error("Resend OTP Error:", error);
-//     alert("Server Connection Failed.");
-//   } finally {
-//     otpLoading.value = false;
-//   }
-// };
+  otpLoading.value = true;
+  try {
+    const response = await fetch(BASE_API + "auth/send-otp.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        student_code: storedStudentCode.value,
+        phone: storedPhone.value
+      }),
+    });
+    const result = await response.json();
+
+    if (result.success) {
+      maskedEmail.value = result.masked_email || maskedEmail.value;
+      startResendCooldown();
+    } else {
+      forgotError.value = result.message || "Failed to resend OTP.";
+    }
+  } catch (error) {
+    console.error("Resend OTP Error:", error);
+    forgotError.value = "Server connection failed.";
+  } finally {
+    otpLoading.value = false;
+  }
+};
 
 // ==============================================
 // RESET PASSWORD FUNCTION
 // ==============================================
-// const resetPassword = async () => {
-//   // Validate password
-//   if (!newPassword.value.trim()) {
-//     alert("Please enter a new password");
-//     return;
-//   }
+const resetPassword = async () => {
+  forgotError.value = "";
 
-//   if (newPassword.value.length < 6) {
-//     alert("Password must be at least 6 characters long");
-//     return;
-//   }
+  if (!newPassword.value.trim()) {
+    forgotError.value = "Please enter a new password.";
+    return;
+  }
 
-//   if (newPassword.value !== confirmPassword.value) {
-//     alert("Passwords do not match. Please try again.");
-//     return;
-//   }
+  if (newPassword.value.length < 6) {
+    forgotError.value = "Password must be at least 6 characters long.";
+    return;
+  }
 
-//   resetLoading.value = true;
-//   try {
-//     const response = await fetch(BASE_API + "auth/reset-password.php", {
-//       method: "POST",
-//       headers: { "Content-Type": "application/json" },
-//       body: JSON.stringify({
-//         username: storedUsername.value,
-//         otp: otpCode.value.trim(),
-//         password: newPassword.value.trim()
-//       }),
-//     });
-//     const result = await response.json();
+  if (newPassword.value !== confirmPassword.value) {
+    forgotError.value = "Passwords do not match. Please try again.";
+    return;
+  }
 
-//     if (result.success) {
-//       alert("✅ Password reset successfully! Please login with your new password.");
-//       mobile.value = result.username || storedUsername.value;
-//       goBackToLogin();
-//     } else {
-//       alert(result.message || "Failed to reset password. Please try again.");
-//     }
-//   } catch (error) {
-//     console.error("Reset Password Error:", error);
-//     alert("Server Connection Failed. Please check your internet connection.");
-//   } finally {
-//     resetLoading.value = false;
-//   }
-// };
+  resetLoading.value = true;
+  try {
+    const response = await fetch(BASE_API + "auth/reset-password.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        student_code: storedStudentCode.value,
+        phone: storedPhone.value,
+        otp: otpCode.value.replace(/\D/g, "").trim(),
+        password: newPassword.value.trim()
+      }),
+    });
+    const result = await response.json();
+
+    if (result.success) {
+      const code = result.student_code || storedStudentCode.value;
+      alert("Password reset successfully! Please login with your new password.");
+      mobile.value = code;
+      password.value = "";
+      goBackToLogin();
+    } else {
+      forgotError.value = result.message || "Failed to reset password. Please try again.";
+    }
+  } catch (error) {
+    console.error("Reset Password Error:", error);
+    forgotError.value = "Server connection failed. Please try again.";
+  } finally {
+    resetLoading.value = false;
+  }
+};
 </script>
 
 <style scoped>
@@ -675,6 +762,24 @@ const goBackToLogin = () => {
 .resend-otp:hover {
   color: #2a6df4;
   text-decoration: underline;
+}
+
+.resend-otp.disabled {
+  color: #9aabc0;
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.forgot-error {
+  margin: -4px 0 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .login-btn {
