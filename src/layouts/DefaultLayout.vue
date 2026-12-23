@@ -26,6 +26,8 @@
 
     </div>
 
+    <BirthdayPopup :student="student" />
+
   </div>
 </template>
 
@@ -35,6 +37,8 @@ import { ref, onMounted } from "vue";
 import StudentSidebar from "@/components/StudentSidebar.vue";
 import StudentHeader from "@/components/StudentHeader.vue";
 import BottomTabs from "@/components/StudentBottomTabs.vue";
+import BirthdayPopup from "@/components/BirthdayPopup.vue";
+import apiFetch from "@/config/apiClient";
 
 const isSidebarOpen = ref(false);
 
@@ -45,11 +49,28 @@ const student = ref({
   image: ""
 });
 
-onMounted(() => {
-  const data = JSON.parse(localStorage.getItem("student"));
+onMounted(async () => {
+  try {
+    const data = JSON.parse(localStorage.getItem("student"));
+    if (data) {
+      student.value = data;
+    }
+  } catch {
+    // Ignore invalid localStorage payload
+  }
 
-  if (data) {
-    student.value = data;
+  // Refresh student profile if DOB is missing so birthday popup stays accurate
+  if (!student.value?.dob && localStorage.getItem("student_token") && localStorage.getItem("student_id")) {
+    try {
+      const res = await apiFetch("student/get_student.php", { method: "GET" });
+      const json = await res.json();
+      if (json?.success && json.student) {
+        student.value = { ...student.value, ...json.student };
+        localStorage.setItem("student", JSON.stringify(student.value));
+      }
+    } catch {
+      // Optional refresh
+    }
   }
 });
 
