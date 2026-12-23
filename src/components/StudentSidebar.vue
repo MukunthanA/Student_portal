@@ -141,6 +141,7 @@ const menuItems = [
   { path: "/ExamResult", icon: "bi bi-file-pdf-fill", label: "Exam Result" },
   { path: "/StudentAchievements", icon: "bi bi-trophy-fill", label: "Achievements" },
   { path: "/StudentTransport", icon: "bi bi-bus-front-fill", label: "Transport" },
+  { path: "/StudentFeedback", icon: "bi bi-chat-square-heart-fill", label: "Feedback" },
   { path: "/StudentProfile", icon: "bi bi-person-circle", label: "Profile" },
   
 ];

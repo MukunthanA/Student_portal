@@ -20,6 +20,7 @@ import PrivacyPolicy from "../view/PrivacyPolicy.vue";
 import TermsConditions from "../view/TermsConditions.vue";
 import AboutApp from "../view/AboutApp.vue";
 import HelpSupport from "../view/HelpSupport.vue";
+import StudentFeedback from "../view/StudentFeedback.vue";
 const router = createRouter({
 
     history: createWebHistory(),
@@ -125,6 +126,10 @@ const router = createRouter({
                 {
                     path: "HelpSupport",
                     component: HelpSupport
+                },
+                {
+                    path: "StudentFeedback",
+                    component: StudentFeedback
                 }
 
 

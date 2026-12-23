@@ -206,6 +206,15 @@ let routeLine = null;
 let stopMarkers = [];
 let schoolMarker = null;
 let pollTimer = null;
+let hasFittedBounds = false;
+
+const toCoord = (value) => {
+    if (value === null || value === undefined || value === "") {
+        return null;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+};
 
 const busIcon = L.divIcon({
     className: "custom-bus-marker",
@@ -320,8 +329,6 @@ const initializeMap = async () => {
         );
     });
 
-    tileLayer.addTo(map);
-
     /*
     |--------------------------------------------------------------------------
     | Click Location
@@ -364,10 +371,9 @@ const initializeMap = async () => {
 
         map.invalidateSize(true);
 
-        map.setView(
-            [defaultLat, defaultLng],
-            13
-        );
+        if (!hasFittedBounds) {
+            fitMapToActivePoints();
+        }
 
         console.log(
             "FINAL MAP SIZE:",
@@ -377,76 +383,44 @@ const initializeMap = async () => {
 
     }, 500);
 };
+
+const fitMapToActivePoints = () => {
+    if (!map) {
+        return;
+    }
+
+    const points = [];
+    if (bus.value) {
+        const bLat = toCoord(bus.value.latitude);
+        const bLng = toCoord(bus.value.longitude);
+        if (bLat !== null && bLng !== null) {
+            points.push([bLat, bLng]);
+        }
+    }
+
+    tripStops.value.forEach(stop => {
+        const sLat = toCoord(stop.latitude);
+        const sLng = toCoord(stop.longitude);
+        if (sLat !== null && sLng !== null) {
+            points.push([sLat, sLng]);
+        }
+    });
+
+    if (points.length >= 2) {
+        map.fitBounds(points, { padding: [50, 50], maxZoom: 15 });
+        hasFittedBounds = true;
+    } else if (points.length === 1) {
+        map.setView(points[0], 15);
+        hasFittedBounds = true;
+    }
+};
+
 const updateSchoolMarker = () => {
-
-    if (!map || !bus.value) {
-        return;
-    }
-
-    const lat = Number(bus.value.school_lat ?? bus.value.school_latitude);
-    const lng = Number(bus.value.school_lng ?? bus.value.school_longitude);
-
-    if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng)
-    ) {
-        console.warn("School coordinates missing");
-        return;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Remove old school marker
-    |--------------------------------------------------------------------------
-    */
-
+    // School marker is intentionally hidden so map displays Bus -> Student Stop path only
     if (schoolMarker) {
         schoolMarker.remove();
         schoolMarker = null;
     }
-
-    /*
-    |--------------------------------------------------------------------------
-    | School Icon
-    |--------------------------------------------------------------------------
-    */
-
-    const schoolIcon = L.divIcon({
-
-        className: "school-marker",
-
-        html: `
-            <div class="school-marker-inner">
-                <i class="bi bi-building"></i>
-            </div>
-            <div class="school-marker-label">
-                ${bus.value.school_name || "School"}
-            </div>
-        `,
-
-        iconSize: [80, 65],
-
-        iconAnchor: [40, 32]
-
-    });
-
-    /*
-    |--------------------------------------------------------------------------
-    | Add Marker
-    |--------------------------------------------------------------------------
-    */
-
-    schoolMarker = L.marker(
-        [lat, lng],
-        {
-            icon: schoolIcon,
-            zIndexOffset: 1000
-        }
-    )
-    .addTo(map)
-    .bindPopup(`
-        <strong>🏫 ${bus.value.school_name || "School"}</strong>
-    `);
 };
 
 const updateBusMarker = () => {
@@ -455,13 +429,10 @@ const updateBusMarker = () => {
         return;
     }
 
-    const lat = Number(bus.value.latitude);
-    const lng = Number(bus.value.longitude);
+    const lat = toCoord(bus.value.latitude);
+    const lng = toCoord(bus.value.longitude);
 
-    if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng)
-    ) {
+    if (lat === null || lng === null) {
         console.warn(
             "Invalid bus coordinates:",
             bus.value.latitude,
@@ -597,8 +568,12 @@ const loadTracking = async () => {
 
             updateSchoolMarker();
             updateBusMarker();
-            updateRoute();
             updateStopMarkers();
+            updateRoute();
+
+            if (!hasFittedBounds) {
+                fitMapToActivePoints();
+            }
 
             /*
             |--------------------------------------------------------------------------
@@ -656,29 +631,55 @@ const updateRoute = () => {
         return;
     }
 
-    if (
-        !Array.isArray(bus.value.route) ||
-        bus.value.route.length < 2
-    ) {
-        return;
+    if (routeLine) {
+        routeLine.remove();
+        routeLine = null;
     }
 
-    const coordinates = bus.value.route
-        .map(point => [
-            Number(point.latitude),
-            Number(point.longitude)
-        ])
-        .filter(point =>
-            Number.isFinite(point[0]) &&
-            Number.isFinite(point[1])
-        );
+    let coordinates = [];
+
+    // Filter out any school point if an older API still includes school_lat/school_lng
+    const schoolLat = toCoord(bus.value.school_lat ?? bus.value.school_latitude);
+    const schoolLng = toCoord(bus.value.school_lng ?? bus.value.school_longitude);
+
+    if (Array.isArray(bus.value.route) && bus.value.route.length >= 2) {
+        coordinates = bus.value.route
+            .map(point => [
+                toCoord(point.latitude),
+                toCoord(point.longitude)
+            ])
+            .filter(point => {
+                if (point[0] === null || point[1] === null) return false;
+                if (
+                    schoolLat !== null &&
+                    schoolLng !== null &&
+                    Math.abs(point[0] - schoolLat) < 0.00001 &&
+                    Math.abs(point[1] - schoolLng) < 0.00001
+                ) {
+                    return false;
+                }
+                return true;
+            });
+    }
+
+    // Fallback: build Bus -> Student Stop directly from coordinates
+    if (coordinates.length < 2) {
+        const busLat = toCoord(bus.value.latitude);
+        const busLng = toCoord(bus.value.longitude);
+        const targetStop =
+            tripStops.value.find(s => s.isNext && toCoord(s.latitude) !== null && toCoord(s.longitude) !== null) ||
+            tripStops.value.find(s => toCoord(s.latitude) !== null && toCoord(s.longitude) !== null);
+
+        if (busLat !== null && busLng !== null && targetStop) {
+            coordinates = [
+                [busLat, busLng],
+                [toCoord(targetStop.latitude), toCoord(targetStop.longitude)]
+            ];
+        }
+    }
 
     if (coordinates.length < 2) {
         return;
-    }
-
-    if (routeLine) {
-        routeLine.remove();
     }
 
     routeLine = L.polyline(
@@ -722,13 +723,10 @@ const updateStopMarkers = () => {
 
     tripStops.value.forEach(stop => {
 
-        const lat = Number(stop.latitude);
-        const lng = Number(stop.longitude);
+        const lat = toCoord(stop.latitude);
+        const lng = toCoord(stop.longitude);
 
-        if (
-            !Number.isFinite(lat) ||
-            !Number.isFinite(lng)
-        ) {
+        if (lat === null || lng === null) {
             return;
         }
 
@@ -788,20 +786,11 @@ const updateStopMarkers = () => {
 // const busPoint = computed(() => ({ x: 150, y: 195, angle: -20 }));
 
 const recenter = () => {
-
-    if (!map || !busMarker) {
+    if (!map) {
         return;
     }
-
-    const position = busMarker.getLatLng();
-
-    map.flyTo(
-        [position.lat, position.lng],
-        15,
-        {
-            duration: 0.8
-        }
-    );
+    hasFittedBounds = false;
+    fitMapToActivePoints();
 };
 const zoomIn = () => {
 
@@ -832,7 +821,7 @@ onMounted(async () => {
         }
     }, 500);
 
-    pollTimer = setInterval(loadTracking, 15000);
+    pollTimer = setInterval(loadTracking, 20000);
 });
 
 onUnmounted(() => {
