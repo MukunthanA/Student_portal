@@ -8,8 +8,14 @@
       <!-- ================= Loading ================= -->
       <div v-if="loading" class="skeleton-card"></div>
 
-      <!-- ================= Empty ================= -->
-      <div v-else-if="!bus" class="empty-state">
+      <!-- ================= Empty / Error ================= -->
+      <div v-else-if="loadError" class="empty-state">
+        <i class="bi bi-exclamation-circle empty-icon"></i>
+        <h3>Unable to Load Transport</h3>
+        <p>{{ loadError }}</p>
+      </div>
+
+      <div v-else-if="!hasAssignedBus" class="empty-state">
         <i class="bi bi-bus-front empty-icon"></i>
         <h3>No Transport Assigned</h3>
         <p>Your child's bus details will appear here once assigned.</p>
@@ -32,11 +38,11 @@
           </div>
 
           <div class="bus-status">
-            <span class="status-pill" :class="bus.status === 'On Route' ? 'live' : 'idle'">
-              <span class="status-dot"></span>{{ bus.status }}
+            <span class="status-pill" :class="displayBusStatus === 'On Route' ? 'live' : 'idle'">
+              <span class="status-dot"></span>{{ displayBusStatus }}
             </span>
             <span class="updated-text">
-              Updated {{ bus.updated_label }}
+              Updated {{ displayUpdatedLabel }}
               <i class="bi bi-arrow-repeat"></i>
             </span>
           </div>
@@ -57,6 +63,17 @@
                   id="transport-map"
                   class="leaflet-map"
               ></div>
+
+              <div v-if="!isTripStarted" class="map-trip-overlay">
+                <i class="bi bi-clock-history"></i>
+                <span>{{
+                  displayBusStatus === 'Trip Ended'
+                    ? 'Trip has ended. Route will appear when the next trip starts.'
+                    : displayBusStatus === 'Signal Delayed'
+                      ? 'Signal delayed. Route will appear once live tracking resumes.'
+                      : 'Trip has not started yet. Route will appear once the driver starts the trip.'
+                }}</span>
+              </div>
 
               <div class="map-controls">
 
@@ -97,11 +114,18 @@
                 <div>
                   <span class="next-stop-label">Next Stop</span>
                   <h4>{{ nextStop.name }}</h4>
-                  <span class="next-stop-eta">ETA: {{ nextStop.eta }}</span>
+                  <span class="next-stop-eta" v-if="isTripStarted">ETA: {{ nextStop.eta }}</span>
+                  <span class="next-stop-eta waiting" v-else>{{
+                    displayBusStatus === 'Trip Ended'
+                      ? 'Trip ended'
+                      : displayBusStatus === 'Signal Delayed'
+                        ? 'Waiting for live signal'
+                        : 'Trip not started yet'
+                  }}</span>
                 </div>
               </div>
 
-              <div class="next-stop-right">
+              <div class="next-stop-right" v-if="isTripStarted">
                 <i class="bi bi-bus-front"></i>
                 <div>
                   <strong>{{ nextStop.distance }}</strong>
@@ -120,23 +144,23 @@
             <div class="trip-card">
               <div
                 class="trip-row"
-                v-for="(stop, index) in tripStops"
+                v-for="(stop, index) in displayTripStops"
                 :key="stop.name"
               >
                 <div class="trip-line">
-                  <span class="trip-dot" :class="stop.status === 'Departed' ? 'departed' : (stop.isNext ? 'current' : 'pending')"></span>
-                  <span class="trip-stick" v-if="index < tripStops.length - 1"></span>
+                  <span class="trip-dot" :class="stop.status === 'Departed' ? 'departed' : (stop.isNext && isTripStarted ? 'current' : 'pending')"></span>
+                  <span class="trip-stick" v-if="index < displayTripStops.length - 1"></span>
                 </div>
 
                 <div class="trip-content">
                   <div class="trip-top">
                     <div>
                       <h5>{{ stop.name }}</h5>
-                      <span class="trip-eta" v-if="stop.eta">ETA: {{ stop.eta }}</span>
+                      <span class="trip-eta" v-if="isTripStarted && stop.eta">ETA: {{ stop.eta }}</span>
                     </div>
                     <div class="trip-right">
                       <span class="trip-time">{{ stop.time }}</span>
-                      <span class="trip-status" :class="stop.status === 'Departed' ? 'departed' : 'upcoming'">
+                      <span class="trip-status" :class="stop.status === 'Departed' ? 'departed' : (stop.status === 'Not Started' || stop.status === 'Completed' ? 'pending' : 'upcoming')">
                         {{ stop.status }}
                       </span>
                     </div>
@@ -174,6 +198,7 @@
 <script setup>
 import {
     ref,
+    computed,
     onMounted,
     onUnmounted,
     nextTick
@@ -184,13 +209,177 @@ import apiFetch from "../config/apiClient";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-const loading = ref(false);
+const loading = ref(true);
+const loadError = ref("");
 const notificationCount = ref(3);
 const zoomLevel = ref(1);
 
 const bus = ref(null);
 const tripStops = ref([]);
 const nextStop = ref({ name: "", eta: "", distance: "" });
+
+const toCoord = (value) => {
+    if (value === null || value === undefined || value === "") {
+        return null;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+};
+
+const isTruthyFlag = (value) => {
+    if (value === true || value === 1 || value === "1") {
+        return true;
+    }
+    if (typeof value === "string") {
+        const normalized = value.trim().toLowerCase();
+        return normalized === "true" || normalized === "yes";
+    }
+    return false;
+};
+
+const hasAssignedBus = computed(() => {
+    if (!bus.value || typeof bus.value !== "object") {
+        return false;
+    }
+    const rawId = bus.value.id ?? bus.value.bus_id;
+    if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "") {
+        const idStr = String(rawId).trim();
+        const numericId = Number(idStr);
+        if (Number.isFinite(numericId)) {
+            if (numericId > 0) {
+                return true;
+            }
+        } else if (!["null", "undefined", "n/a", "none"].includes(idStr.toLowerCase())) {
+            return true;
+        }
+    }
+    const plate = String(bus.value.plate_no ?? bus.value.bus_number ?? "").trim();
+    const routeName = String(bus.value.route_name ?? "").trim();
+    return (plate !== "" && plate.toUpperCase() !== "N/A") || routeName !== "";
+});
+
+const isSignalDelayed = computed(() => {
+    if (!hasAssignedBus.value || !bus.value) {
+        return false;
+    }
+    const rawStatus = String(bus.value.status || "").trim().toLowerCase();
+    if (rawStatus === "signal delayed" || rawStatus === "delayed") {
+        return true;
+    }
+    if (bus.value.updated_at) {
+        const updatedMs = new Date(bus.value.updated_at).getTime();
+        if (!Number.isNaN(updatedMs) && Date.now() - updatedMs > 120 * 1000) {
+            return true;
+        }
+    }
+    return false;
+});
+
+const isTripStarted = computed(() => {
+    if (!hasAssignedBus.value || !bus.value) {
+        return false;
+    }
+
+    const b = bus.value;
+
+    if (b.trip_started === false || b.trip_started === 0 || b.trip_started === "0") {
+        return false;
+    }
+
+    const hasIsActiveFlag = Object.prototype.hasOwnProperty.call(b, "is_active");
+    if (hasIsActiveFlag && !isTruthyFlag(b.is_active)) {
+        return false;
+    }
+
+    const rawStatus = String(b.status || "").trim().toLowerCase();
+    if (
+        rawStatus === "not started" ||
+        rawStatus === "trip ended" ||
+        rawStatus === "ended" ||
+        rawStatus === "offline" ||
+        rawStatus === "idle" ||
+        rawStatus === "stopped" ||
+        rawStatus === "inactive" ||
+        rawStatus === "signal delayed" ||
+        rawStatus === "delayed"
+    ) {
+        return false;
+    }
+
+    const lat = toCoord(b.latitude);
+    const lng = toCoord(b.longitude);
+    if (lat === null || lng === null) {
+        return false;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(b, "updated_at") && !b.updated_at) {
+        return false;
+    }
+
+    if (isSignalDelayed.value) {
+        return false;
+    }
+
+    return true;
+});
+
+const displayBusStatus = computed(() => {
+    if (!bus.value) {
+        return "Not Started";
+    }
+
+    const rawStatus = String(bus.value.status || "").trim().toLowerCase();
+
+    if (isTripStarted.value) {
+        return "On Route";
+    }
+
+    if (rawStatus === "trip ended" || rawStatus === "ended") {
+        return "Trip Ended";
+    }
+
+    if (isSignalDelayed.value && (!Object.prototype.hasOwnProperty.call(bus.value, "is_active") || isTruthyFlag(bus.value.is_active))) {
+        return "Signal Delayed";
+    }
+
+    return "Not Started";
+});
+
+const displayUpdatedLabel = computed(() => {
+    if (!bus.value || !isTripStarted.value) {
+        if (displayBusStatus.value === "Trip Ended") {
+            return "Ended";
+        }
+        if (displayBusStatus.value === "Signal Delayed") {
+            return "Delayed";
+        }
+        return "—";
+    }
+    return bus.value.updated_label || "Live";
+});
+
+const displayTripStops = computed(() => {
+    if (!Array.isArray(tripStops.value)) {
+        return [];
+    }
+    if (isTripStarted.value) {
+        return tripStops.value;
+    }
+    return tripStops.value.map((stop) => {
+        const stopStatus = String(stop.status || "").trim().toLowerCase();
+        if (stopStatus === "departed") {
+            return {
+                ...stop,
+                status: displayBusStatus.value === "Trip Ended" ? "Completed" : "Not Started",
+                eta: ""
+            };
+        }
+        return {
+            ...stop,
+            eta: ""
+        };
+    });
+});
 
 /*
 |--------------------------------------------------------------------------
@@ -207,13 +396,35 @@ let stopMarkers = [];
 let schoolMarker = null;
 let pollTimer = null;
 let hasFittedBounds = false;
+let routeRequestId = 0;
+let lastRouteKey = "";
+let lastRouteCoords = null;
 
-const toCoord = (value) => {
-    if (value === null || value === undefined || value === "") {
-        return null;
+const destroyMap = () => {
+    routeRequestId++;
+    lastRouteKey = "";
+    lastRouteCoords = null;
+
+    if (busMarker) {
+        busMarker.remove();
+        busMarker = null;
     }
-    const num = Number(value);
-    return Number.isFinite(num) ? num : null;
+    if (routeLine) {
+        routeLine.remove();
+        routeLine = null;
+    }
+    if (schoolMarker) {
+        schoolMarker.remove();
+        schoolMarker = null;
+    }
+    stopMarkers.forEach((marker) => marker.remove());
+    stopMarkers = [];
+
+    if (map) {
+        map.remove();
+        map = null;
+    }
+    hasFittedBounds = false;
 };
 
 const busIcon = L.divIcon({
@@ -384,20 +595,24 @@ const initializeMap = async () => {
     }, 500);
 };
 
+const BUS_FOCUS_ZOOM = 16;
+
 const fitMapToActivePoints = () => {
     if (!map) {
         return;
     }
 
-    const points = [];
     if (bus.value) {
         const bLat = toCoord(bus.value.latitude);
         const bLng = toCoord(bus.value.longitude);
         if (bLat !== null && bLng !== null) {
-            points.push([bLat, bLng]);
+            map.setView([bLat, bLng], BUS_FOCUS_ZOOM);
+            hasFittedBounds = true;
+            return;
         }
     }
 
+    const points = [];
     tripStops.value.forEach(stop => {
         const sLat = toCoord(stop.latitude);
         const sLng = toCoord(stop.longitude);
@@ -407,10 +622,10 @@ const fitMapToActivePoints = () => {
     });
 
     if (points.length >= 2) {
-        map.fitBounds(points, { padding: [50, 50], maxZoom: 15 });
+        map.fitBounds(points, { padding: [50, 50], maxZoom: BUS_FOCUS_ZOOM });
         hasFittedBounds = true;
     } else if (points.length === 1) {
-        map.setView(points[0], 15);
+        map.setView(points[0], BUS_FOCUS_ZOOM);
         hasFittedBounds = true;
     }
 };
@@ -425,7 +640,15 @@ const updateSchoolMarker = () => {
 
 const updateBusMarker = () => {
 
-    if (!map || !bus.value) {
+    if (!map) {
+        return;
+    }
+
+    if (!bus.value) {
+        if (busMarker) {
+            busMarker.remove();
+            busMarker = null;
+        }
         return;
     }
 
@@ -433,6 +656,10 @@ const updateBusMarker = () => {
     const lng = toCoord(bus.value.longitude);
 
     if (lat === null || lng === null) {
+        if (busMarker) {
+            busMarker.remove();
+            busMarker = null;
+        }
         console.warn(
             "Invalid bus coordinates:",
             bus.value.latitude,
@@ -443,6 +670,17 @@ const updateBusMarker = () => {
     }
 
     const position = [lat, lng];
+    const popupHtml = `
+        <div class="bus-popup">
+            <strong>${bus.value.name || "School Bus"}</strong>
+            <br>
+            ${bus.value.plate_no || ""}
+            <br>
+            <span>
+                ${displayBusStatus.value}
+            </span>
+        </div>
+    `;
 
     /*
     |--------------------------------------------------------------------------
@@ -460,17 +698,7 @@ const updateBusMarker = () => {
             }
         )
             .addTo(map)
-            .bindPopup(`
-                <div class="bus-popup">
-                    <strong>${bus.value.name || "School Bus"}</strong>
-                    <br>
-                    ${bus.value.plate_no || ""}
-                    <br>
-                    <span>
-                        ${bus.value.status || "Unknown"}
-                    </span>
-                </div>
-            `);
+            .bindPopup(popupHtml);
 
         return;
     }
@@ -482,6 +710,7 @@ const updateBusMarker = () => {
     */
 
     busMarker.setLatLng(position);
+    busMarker.setPopupContent(popupHtml);
 };
 
 /* =====================================================
@@ -517,14 +746,33 @@ const loadTracking = async () => {
             }
         );
 
+        if (!response.ok) {
+            throw new Error(`Server returned HTTP ${response.status}`);
+        }
+
         const result = await response.json();
 
         console.log("Transport API:", result);
 
-        if (result.success) {
+        if (result.success && result.bus) {
+
+            loadError.value = "";
 
             // Store bus information
-            bus.value = result.bus || null;
+            bus.value = result.bus;
+
+            if (!hasAssignedBus.value) {
+                destroyMap();
+                bus.value = null;
+                tripStops.value = [];
+                nextStop.value = {
+                    name: "",
+                    eta: "",
+                    distance: ""
+                };
+                loading.value = false;
+                return;
+            }
 
             // Store next stop
             nextStop.value = result.next_stop || {
@@ -554,7 +802,7 @@ const loadTracking = async () => {
 
             /*
             |--------------------------------------------------------------------------
-            | Initialize Leaflet
+            | Initialize Leaflet (only when student has an assigned bus)
             |--------------------------------------------------------------------------
             */
 
@@ -569,7 +817,7 @@ const loadTracking = async () => {
             updateSchoolMarker();
             updateBusMarker();
             updateStopMarkers();
-            updateRoute();
+            await updateRoute();
 
             if (!hasFittedBounds) {
                 fitMapToActivePoints();
@@ -591,6 +839,8 @@ const loadTracking = async () => {
 
         } else {
 
+            destroyMap();
+
             bus.value = null;
 
             tripStops.value = [];
@@ -600,6 +850,8 @@ const loadTracking = async () => {
                 eta: "",
                 distance: ""
             };
+
+            loadError.value = result.success ? "" : (result.message || "Unable to load transport details.");
 
             loading.value = false;
         }
@@ -611,6 +863,8 @@ const loadTracking = async () => {
             err
         );
 
+        destroyMap();
+
         bus.value = null;
 
         tripStops.value = [];
@@ -621,19 +875,79 @@ const loadTracking = async () => {
             distance: ""
         };
 
+        loadError.value = err?.message || "Unable to reach transport tracking API.";
+
         loading.value = false;
     }
 };
 
-const updateRoute = () => {
+const getRouteKey = (points) =>
+    points.map(([lat, lng]) => `${lat.toFixed(4)},${lng.toFixed(4)}`).join(";");
 
-    if (!map || !bus.value) {
+const drawRouteLine = (coordinates, isFallback = false) => {
+    if (!map || !Array.isArray(coordinates) || coordinates.length < 2) {
         return;
     }
-
     if (routeLine) {
         routeLine.remove();
         routeLine = null;
+    }
+    routeLine = L.polyline(
+        coordinates,
+        {
+            color: "#2563eb",
+            weight: 5,
+            opacity: isFallback ? 0.6 : 0.9,
+            dashArray: isFallback ? "8, 8" : null,
+            lineJoin: "round",
+            lineCap: "round"
+        }
+    ).addTo(map);
+};
+
+const fetchRoadPath = async (waypoints) => {
+    const coordParam = waypoints
+        .map(([lat, lng]) => `${lng},${lat}`)
+        .join(";");
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordParam}?overview=full&geometries=geojson`;
+
+    try {
+        const res = await fetch(url);
+        if (!res.ok) {
+            return null;
+        }
+        const data = await res.json();
+        const rawCoords = data?.routes?.[0]?.geometry?.coordinates;
+        if (!Array.isArray(rawCoords) || rawCoords.length < 2) {
+            return null;
+        }
+        // OSRM GeoJSON uses [lng, lat]; Leaflet expects [lat, lng]
+        return rawCoords
+            .map(([lng, lat]) => [toCoord(lat), toCoord(lng)])
+            .filter(([lat, lng]) => lat !== null && lng !== null);
+    } catch (err) {
+        console.warn("Road route fetch failed, using straight fallback:", err);
+        return null;
+    }
+};
+
+const updateRoute = async () => {
+
+    if (!map) {
+        return;
+    }
+
+    const requestId = ++routeRequestId;
+
+    // Do not draw any route until the driver has started the trip
+    if (!bus.value || !isTripStarted.value) {
+        if (routeLine) {
+            routeLine.remove();
+            routeLine = null;
+        }
+        lastRouteKey = "";
+        lastRouteCoords = null;
+        return;
     }
 
     let coordinates = [];
@@ -679,19 +993,49 @@ const updateRoute = () => {
     }
 
     if (coordinates.length < 2) {
+        if (routeLine) {
+            routeLine.remove();
+            routeLine = null;
+        }
+        lastRouteKey = "";
+        lastRouteCoords = null;
         return;
     }
 
-    routeLine = L.polyline(
-        coordinates,
-        {
-            color: "#2563eb",
-            weight: 5,
-            opacity: 0.85,
-            lineJoin: "round",
-            lineCap: "round"
+    // If the backend already provided a detailed road polyline, render it directly
+    if (coordinates.length > 5) {
+        lastRouteKey = getRouteKey([coordinates[0], coordinates[coordinates.length - 1]]);
+        lastRouteCoords = coordinates;
+        drawRouteLine(coordinates, false);
+        return;
+    }
+
+    // Reuse cached road geometry if bus/stop haven't moved meaningfully
+    const routeKey = getRouteKey(coordinates);
+    if (routeKey === lastRouteKey && Array.isArray(lastRouteCoords) && lastRouteCoords.length >= 2) {
+        if (!routeLine) {
+            drawRouteLine(lastRouteCoords, false);
         }
-    ).addTo(map);
+        return;
+    }
+
+    const roadCoords = await fetchRoadPath(coordinates);
+
+    // Ignore stale response if map/trip state changed while fetching
+    if (requestId !== routeRequestId || !map || !bus.value || !isTripStarted.value) {
+        return;
+    }
+
+    if (roadCoords && roadCoords.length >= 2) {
+        lastRouteKey = routeKey;
+        lastRouteCoords = roadCoords;
+        drawRouteLine(roadCoords, false);
+        if (!hasFittedBounds) {
+            fitMapToActivePoints();
+        }
+    } else {
+        drawRouteLine(coordinates, true);
+    }
 };
 const updateStopMarkers = () => {
 
@@ -710,6 +1054,11 @@ const updateStopMarkers = () => {
     });
 
     stopMarkers = [];
+
+    // Hide the drop-point flag when the trip is not live / signal is delayed
+    if (!isTripStarted.value) {
+        return;
+    }
 
     /*
     |--------------------------------------------------------------------------
@@ -732,7 +1081,7 @@ const updateStopMarkers = () => {
 
         /*
         |--------------------------------------------------------------------------
-        | Drop Point Icon
+        | Drop Point Flag Icon
         |--------------------------------------------------------------------------
         */
 
@@ -742,13 +1091,19 @@ const updateStopMarkers = () => {
 
             html: `
                 <div class="drop-marker-inner">
-                    <i class="bi bi-geo-alt-fill"></i>
+                    <div class="flag-badge">
+                        <i class="bi bi-flag-fill"></i>
+                    </div>
+                    <div class="flag-pole"></div>
+                    <div class="flag-base"></div>
                 </div>
             `,
 
-            iconSize: [42, 50],
+            iconSize: [40, 48],
 
-            iconAnchor: [21, 45]
+            iconAnchor: [20, 44],
+
+            popupAnchor: [0, -38]
 
         });
 
@@ -761,7 +1116,7 @@ const updateStopMarkers = () => {
         )
         .addTo(map)
         .bindPopup(`
-            <strong>📍 ${stop.name}</strong><br>
+            <strong>🚩 ${stop.name}</strong><br>
             ${stop.isNext ? "Student Drop Point" : stop.status}
         `);
 
@@ -826,6 +1181,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer);
+  destroyMap();
 });
 </script>
 
@@ -1073,6 +1429,31 @@ onUnmounted(() => {
   margin-bottom: 18px;
 }
 
+.map-trip-overlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #374151;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(16, 24, 40, 0.1);
+}
+
+.map-trip-overlay i {
+  color: #6b7280;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
 .map-svg {
   width: 100%;
   height: auto;
@@ -1155,6 +1536,11 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 700;
   color: #2563eb;
+}
+
+.next-stop-eta.waiting {
+  color: #6b7280;
+  font-weight: 600;
 }
 
 .next-stop-right {
@@ -1281,6 +1667,11 @@ onUnmounted(() => {
 .trip-status.upcoming {
   background: #eaf1ff;
   color: #2f6fe4;
+}
+
+.trip-status.pending {
+  background: #f3f4f6;
+  color: #6b7280;
 }
 
 /* ----- Safety Card ----- */
@@ -1467,29 +1858,51 @@ onUnmounted(() => {
 }
 
 
-/* DROP POINT */
+/* DROP POINT FLAG MARKER */
 
-.drop-marker {
+:deep(.drop-marker) {
     background: transparent !important;
     border: none !important;
 }
 
-.drop-marker-inner {
+:deep(.drop-marker-inner) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
     width: 40px;
-    height: 40px;
-    border-radius: 50% 50% 50% 0;
+    height: 48px;
+}
+
+:deep(.flag-badge) {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
     background: #ef4444;
-    color: white;
+    color: #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
-    transform: rotate(-45deg);
-    border: 3px solid white;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.25);
+    border: 3px solid #ffffff;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+    font-size: 14px;
+    z-index: 2;
 }
 
-.drop-marker-inner i {
-    transform: rotate(45deg);
-    font-size: 20px;
+:deep(.flag-pole) {
+    width: 3px;
+    height: 12px;
+    background: #1f2937;
+    margin-top: -1px;
+    border-radius: 1px;
+    z-index: 1;
+}
+
+:deep(.flag-base) {
+    width: 10px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgba(17, 24, 39, 0.45);
+    margin-top: -2px;
 }
 </style>
