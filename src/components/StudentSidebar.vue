@@ -38,6 +38,10 @@
   :key="item.path"
   class="menu-item"
   :class="{ active: isActive(item.path) }"
+  :style="{
+    '--item-bg': item.bg,
+    '--item-color': item.color
+  }"
   @click="go(item.path)"
 >
   <span class="icon">
@@ -114,36 +118,41 @@ const unreadCounts = ref({
 
 let unreadInterval = null;
 const menuItems = [
-  { path: "/dashboard", icon: "bi bi-house-fill", label: "Home" },
-  { path: "/attendance", icon: "bi bi-calendar-check-fill", label: "Attendance" },
-  { path: "/StudentTimetable", icon: "bi bi-clock-fill", label: "Time Table" },
-  { path: "/StudentFees", icon: "bi bi-currency-rupee", label: "Fee Details" },
-{
-  path: "/StudentHomework",
-  icon: "bi bi-book-fill",
-  label: "Homework",
-  badge: "homework"
-},
-{
-  path: "/ClassTest",
-  icon: "bi bi-clipboard2-pulse",
-  label: "Test",
-  badge: "classTest"
-},
-{
-  path: "/StudentComplaint",
-  icon: "bi bi-file-earmark-text-fill",
-  label: "Complaints",
-  badge: "complaints"
-},
-  { path: "/StudentNoticeboard", icon: "bi bi-megaphone-fill", label: "Notice Board" },
-  { path: "/ExamTimetable", icon: "bi bi-calendar-event-fill", label: "Exam Time Table" },
-  { path: "/ExamResult", icon: "bi bi-file-pdf-fill", label: "Exam Result" },
-  { path: "/StudentAchievements", icon: "bi bi-trophy-fill", label: "Achievements" },
-  { path: "/StudentTransport", icon: "bi bi-bus-front-fill", label: "Transport" },
-  { path: "/StudentFeedback", icon: "bi bi-chat-square-heart-fill", label: "Feedback" },
-  { path: "/StudentProfile", icon: "bi bi-person-circle", label: "Profile" },
-  
+  { path: "/dashboard", icon: "bi bi-house-fill", label: "Home", bg: "#e0ecff", color: "#2563eb" },
+  { path: "/attendance", icon: "bi bi-calendar-check-fill", label: "Attendance", bg: "#dcfce7", color: "#16a34a" },
+  { path: "/StudentTimetable", icon: "bi bi-clock-fill", label: "Time Table", bg: "#f3e8ff", color: "#9333ea" },
+  { path: "/StudentFees", icon: "bi bi-currency-rupee", label: "Fee Details", bg: "#fef3c7", color: "#d97706" },
+  {
+    path: "/StudentHomework",
+    icon: "bi bi-book-fill",
+    label: "Homework",
+    badge: "homework",
+    bg: "#e0f2fe",
+    color: "#0284c7"
+  },
+  {
+    path: "/ClassTest",
+    icon: "bi bi-clipboard2-check-fill",
+    label: "Test",
+    badge: "classTest",
+    bg: "#e0e7ff",
+    color: "#4f46e5"
+  },
+  {
+    path: "/StudentComplaint",
+    icon: "bi bi-file-earmark-text-fill",
+    label: "Complaints",
+    badge: "complaints",
+    bg: "#ccfbf1",
+    color: "#0d9488"
+  },
+  { path: "/StudentFeedback", icon: "bi bi-chat-square-heart-fill", label: "Feedback", bg: "#fce7f3", color: "#db2777" },
+  { path: "/StudentNoticeboard", icon: "bi bi-megaphone-fill", label: "Notice Board", bg: "#ffedd5", color: "#ea580c" },
+  { path: "/ExamTimetable", icon: "bi bi-calendar-event-fill", label: "Exam Time Table", bg: "#ede9fe", color: "#7c3aed" },
+  { path: "/ExamResult", icon: "bi bi-file-pdf-fill", label: "Exam Result", bg: "#fee2e2", color: "#dc2626" },
+  { path: "/StudentAchievements", icon: "bi bi-trophy-fill", label: "Achievements", bg: "#fef9c3", color: "#ca8a04" },
+  { path: "/StudentTransport", icon: "bi bi-bus-front-fill", label: "Transport", bg: "#cffafe", color: "#0891b2" },
+  { path: "/StudentProfile", icon: "bi bi-person-circle", label: "Profile", bg: "#e2e8f0", color: "#475569" }
 ];
 
 function getUnreadCount(path) {
@@ -428,34 +437,51 @@ function logout() {
 .menu-item {
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 46px;
-  padding: 0 14px;
+  gap: 13px;
+  height: 50px;
+  padding: 0 12px;
   border-radius: 14px;
   cursor: pointer;
-  margin-bottom: 4px;
-  font-size: 14px;
+  margin-bottom: 5px;
+  font-size: 14.5px;
   font-weight: 500;
-  color: #283046;
-  transition: .25s;
+  color: #1e293b;
+  transition: all 0.22s ease;
 }
 
 .menu-item:hover {
-  background: #eef4ff;
-  color: #2563eb;
+  background: var(--item-bg, #eef4ff);
+  color: var(--item-color, #2563eb);
 }
 
 .menu-item.active {
-  background: #eaf2ff;
-  color: #2563eb;
-  font-weight: 600;
+  background: var(--item-bg, #eaf2ff);
+  color: var(--item-color, #2563eb);
+  font-weight: 700;
 }
 
 .icon {
-  width: 22px;
-  display: flex;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--item-bg, #f1f5f9);
+  color: var(--item-color, #475569);
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: 16px;
+  transition: all 0.22s ease;
+}
+
+.menu-item.active .icon {
+  background: var(--item-color, #2563eb);
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22);
+}
+
+.menu-item:hover .icon {
+  transform: scale(1.05);
 }
 
 hr {
@@ -501,20 +527,22 @@ hr {
 .logout-item {
   color: #dc2626;
   font-weight: 600;
-  background-color: #ff97976a;
+  background-color: #fee2e2;
+  border-radius: 14px;
 }
 
 .logout-item .icon {
+  background: transparent;
   color: #dc2626;
 }
 
 .logout-item:hover {
-  background: #fef2f2;
-  color: #dc2626;
+  background: #fecaca;
+  color: #b91c1c;
 }
 
 .logout-item:hover .icon {
-  color: #dc2626;
+  color: #b91c1c;
 }
 .menu-label {
   flex: 1;
