@@ -92,7 +92,7 @@
             </thead>
             <tbody>
     <tr
-        v-for="fee in feeBreakdown"
+        v-for="fee in displayedBreakdown"
         :key="fee.title"
     >
         <td>
@@ -106,12 +106,17 @@
                     }"
                 ></i>
 
-                <span>{{ fee.title }}</span>
+                <span>
+                    {{ fee.title }}
+                    <small v-if="fee.title === 'Tuition Fee' && includeBookFee" class="incl-badge">
+                        (incl. Book Fee)
+                    </small>
+                </span>
             </div>
         </td>
-        <td>₹{{ Number(fee.amount).toLocaleString() }}</td>
-        <td class="table-green"> ₹{{ Number(fee.paid).toLocaleString() }}</td>
-        <td class="table-orange">₹{{ Number(fee.pending).toLocaleString() }}</td>
+        <td>₹{{ Number(fee.amount).toLocaleString("en-IN") }}</td>
+        <td class="table-green">₹{{ Number(fee.paid).toLocaleString("en-IN") }}</td>
+        <td class="table-orange">₹{{ Number(fee.pending).toLocaleString("en-IN") }}</td>
         <td>
             <span class="status" :class="fee.status.toLowerCase()">{{ fee.status }}
             </span>
@@ -140,17 +145,31 @@
                     <th>Amount</th>
                     <th>Payment Mode</th>
                     <th>Status</th>
+                    <th>Receipt</th>
                 </tr>
             </thead>
             <tbody>
-                <tr v-for="payment in paymentHistory" :key="payment.receipt">
+                <tr v-for="(payment, idx) in paymentHistory" :key="payment.receipt_no || payment.receipt || idx">
                     <td>{{ payment.date }}</td>
-                    <!-- <td>{{ payment.receipt }}</td> -->
-                    <td>₹{{ payment.amount.toLocaleString() }}</td>
+                    <!-- <td>{{ payment.receipt_no || payment.receipt }}</td> -->
+                    <td>₹{{ Number(payment.amount || 0).toLocaleString("en-IN") }}</td>
                     <td>{{ payment.payment_mode }}</td>
                     <td>
                         <span class="status success">{{ payment.status }}</span>
                     </td>
+                    <td>
+                        <button
+                            type="button"
+                            class="row-receipt-btn"
+                            title="Download Receipt"
+                            @click="downloadReceipt(payment)"
+                        >
+                            <i class="bi bi-download"></i>
+                        </button>
+                    </td>
+                </tr>
+                <tr v-if="!paymentHistory.length">
+                    <td colspan="5" class="empty-row">No payments recorded yet</td>
                 </tr>
             </tbody>
         </table>
@@ -181,19 +200,31 @@
             </div>
         </div>
         <div class="bottom-buttons">
-            <button class="download-btn"><i class="bi bi-download"></i>Download Receipt
+            <button
+                type="button"
+                class="download-btn"
+                :disabled="loading || (!feeBreakdown.length && !paymentHistory.length)"
+                @click="downloadReceipt()"
+            >
+                <i class="bi bi-download"></i>Download Receipt
             </button>
-            <button class="pay-btn">Pay Now<i class="bi bi-arrow-right"></i></button>
+            <button type="button" class="pay-btn">Pay Now<i class="bi bi-arrow-right"></i></button>
         </div>
     </div>
 </div>
 </template>
 <script setup>
-import { ref, onMounted } from "vue";
+import { ref, computed, onMounted } from "vue";
 import apiFetch from "@/config/apiClient";
 const defaultAvatar =
 "https://cdn-icons-png.flaticon.com/512/3135/3135715.png";
 const student = ref({});
+const schoolInfo = ref({
+    school_name: "School Portal",
+    address: "",
+    phone: "",
+    email: ""
+});
 const totalFee = ref(0);
 const totalPaid = ref(0);
 const totalPending = ref(0);
@@ -203,10 +234,241 @@ const paymentHistory = ref([]);
 const loading = ref(false);
 const annualFee = ref(0);
 const bookFee = ref(0);
+const includeBookFeeFlag = ref(0);
 const transportFee = ref(0);
 const discount = ref(0);
 const discountAssignedBy = ref("");
 const discountReason = ref("");
+
+const includeBookFee = computed(() => {
+    if (Number(includeBookFeeFlag.value) === 1) return true;
+    return false;
+});
+
+const displayedBreakdown = computed(() => {
+    return feeBreakdown.value.filter((fee) => {
+        if (String(fee?.title || "").toLowerCase() === "book fee") {
+            const amt = Number(fee.amount || 0);
+            const paid = Number(fee.paid || 0);
+            const pending = Number(fee.pending || 0);
+            if (includeBookFee.value && paid <= 0) return false;
+            if (amt <= 0 && paid <= 0 && pending <= 0) return false;
+        }
+        return true;
+    });
+});
+
+const escapeHtml = (value) =>
+    String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+const loadSchoolInfo = async () => {
+    try {
+        const response = await apiFetch("settings/get.php", { method: "GET" });
+        const data = await response.json();
+        if (data?.success && data.settings) {
+            schoolInfo.value = {
+                school_name: data.settings.school_name || "School Portal",
+                address: data.settings.address || "",
+                phone: data.settings.phone || "",
+                email: data.settings.email || ""
+            };
+        }
+    } catch (err) {
+        console.error("Load School Info Error:", err);
+    }
+};
+
+const downloadReceipt = (selectedPayment = null) => {
+    const paymentsToShow = selectedPayment
+        ? [selectedPayment]
+        : paymentHistory.value;
+
+    const receiptNo =
+        selectedPayment?.receipt_no ||
+        selectedPayment?.receipt ||
+        paymentHistory.value[0]?.receipt_no ||
+        paymentHistory.value[0]?.receipt ||
+        `FEE-${student.value.roll_no || student.value.id || "SUMMARY"}`;
+
+    const paymentDate =
+        selectedPayment?.date ||
+        paymentHistory.value[0]?.date ||
+        new Date().toISOString().slice(0, 10);
+
+    const paymentMode =
+        selectedPayment?.payment_mode ||
+        paymentHistory.value[0]?.payment_mode ||
+        "-";
+
+    const receiptAmount = selectedPayment
+        ? Number(selectedPayment.amount || 0)
+        : Number(totalPaid.value || 0);
+
+    const breakdownRowsHtml = displayedBreakdown.value
+        .map((fee, idx) => {
+            const label =
+                fee.title === "Tuition Fee" && includeBookFee.value
+                    ? "Tuition Fee (incl. Book Fee)"
+                    : fee.title;
+            return `
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td>${escapeHtml(label)}</td>
+                    <td class="amt">₹${Number(fee.amount || 0).toLocaleString("en-IN")}</td>
+                    <td class="amt">₹${Number(fee.paid || 0).toLocaleString("en-IN")}</td>
+                    <td class="amt">₹${Number(fee.pending || 0).toLocaleString("en-IN")}</td>
+                    <td class="center">${escapeHtml(fee.status || "")}</td>
+                </tr>
+            `;
+        })
+        .join("");
+
+    const paymentRowsHtml = paymentsToShow
+        .map((p, idx) => `
+            <tr>
+                <td>${idx + 1}</td>
+                <td>${escapeHtml(p.date || "-")}</td>
+                <td>${escapeHtml(p.receipt_no || p.receipt || "-")}</td>
+                <td>${escapeHtml(p.payment_mode || "-")}</td>
+                <td class="amt">₹${Number(p.amount || 0).toLocaleString("en-IN")}</td>
+                <td class="center">${escapeHtml(p.status || "Success")}</td>
+            </tr>
+        `)
+        .join("");
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Fee Receipt - ${escapeHtml(receiptNo)}</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
+    body { margin: 24px; color: #0f172a; background: #fff; }
+    .receipt-box { max-width: 760px; margin: 0 auto; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 24px; }
+    .school-head { text-align: center; border-bottom: 2px solid #1e40af; padding-bottom: 12px; margin-bottom: 16px; }
+    .school-head h1 { margin: 0; font-size: 22px; color: #1e3a8a; }
+    .school-head p { margin: 4px 0 0; font-size: 12px; color: #475569; }
+    .badge { display: inline-block; margin-top: 8px; padding: 4px 14px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; font-size: 13px; margin-bottom: 18px; background: #f8fafc; padding: 12px 14px; border-radius: 8px; border: 1px solid #e2e8f0; }
+    .meta-grid span { color: #64748b; }
+    .meta-grid strong { color: #0f172a; margin-left: 4px; }
+    h3 { font-size: 14px; color: #1e3a8a; margin: 16px 0 8px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 13px; }
+    th { background: #f1f5f9; color: #334155; text-align: left; padding: 9px 10px; border-bottom: 1.5px solid #cbd5e1; }
+    td { padding: 9px 10px; border-bottom: 1px solid #e2e8f0; }
+    th.amt, td.amt { text-align: right; }
+    th.center, td.center { text-align: center; }
+    .totals-box { margin-left: auto; width: 300px; font-size: 13.5px; margin-top: 8px; }
+    .total-line { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed #cbd5e1; }
+    .total-line.grand { font-size: 15px; font-weight: 800; color: #1e3a8a; border-bottom: 2px solid #1e40af; padding: 8px 0; }
+    .footer-sign { display: flex; justify-content: space-between; margin-top: 38px; font-size: 12px; color: #64748b; }
+    .sign-line { border-top: 1px solid #94a3b8; width: 170px; text-align: center; padding-top: 6px; }
+    .print-actions { text-align: center; margin-bottom: 16px; }
+    .print-actions button { background: #2563eb; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    @media print { body { margin: 0; } .receipt-box { border: none; } .print-actions { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="print-actions">
+    <button onclick="window.print()">Print / Save as PDF</button>
+  </div>
+  <div class="receipt-box">
+    <div class="school-head">
+      <h1>${escapeHtml(schoolInfo.value.school_name)}</h1>
+      ${schoolInfo.value.address ? `<p>${escapeHtml(schoolInfo.value.address)}</p>` : ""}
+      ${schoolInfo.value.phone ? `<p>Phone: ${escapeHtml(schoolInfo.value.phone)}</p>` : ""}
+      <div class="badge">${selectedPayment ? "Payment Receipt" : "Fee Payment Receipt"}</div>
+    </div>
+
+    <div class="meta-grid">
+      <div><span>Student Name:</span><strong>${escapeHtml(student.value.name || "-")}</strong></div>
+      <div><span>Receipt No:</span><strong>${escapeHtml(receiptNo)}</strong></div>
+      <div><span>Class / Section:</span><strong>${escapeHtml(student.value.grade || "-")} - ${escapeHtml(student.value.section || "-")}</strong></div>
+      <div><span>Payment Date:</span><strong>${escapeHtml(paymentDate)}</strong></div>
+      <div><span>Roll No:</span><strong>${escapeHtml(student.value.roll_no || "-")}</strong></div>
+      <div><span>Payment Mode:</span><strong>${escapeHtml(paymentMode)}</strong></div>
+      <div><span>Academic Year:</span><strong>${escapeHtml(student.value.academic_year || "-")}</strong></div>
+      <div><span>Status:</span><strong>${Number(totalPending.value) <= 0 ? "Paid" : "Pending"}</strong></div>
+    </div>
+
+    <h3>Fee Breakdown</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:40px;">#</th>
+          <th>Fee Type</th>
+          <th class="amt">Amount (₹)</th>
+          <th class="amt">Paid (₹)</th>
+          <th class="amt">Pending (₹)</th>
+          <th class="center">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${breakdownRowsHtml || '<tr><td colspan="6" class="center">No fee breakdown available</td></tr>'}
+      </tbody>
+    </table>
+
+    <h3>Payment Details</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:40px;">#</th>
+          <th>Date</th>
+          <th>Receipt No</th>
+          <th>Mode</th>
+          <th class="amt">Amount (₹)</th>
+          <th class="center">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${paymentRowsHtml || '<tr><td colspan="6" class="center">No payments recorded</td></tr>'}
+      </tbody>
+    </table>
+
+    <div class="totals-box">
+      <div class="total-line"><span>Total Fee</span><strong>₹${Number(totalFee.value || 0).toLocaleString("en-IN")}</strong></div>
+      ${Number(discount.value) > 0 ? `<div class="total-line"><span>Discount</span><strong>- ₹${Number(discount.value).toLocaleString("en-IN")}</strong></div>` : ""}
+      <div class="total-line grand"><span>${selectedPayment ? "Receipt Amount Paid" : "Total Paid"}</span><span>₹${receiptAmount.toLocaleString("en-IN")}</span></div>
+      <div class="total-line"><span>Pending Amount</span><strong>₹${Number(totalPending.value || 0).toLocaleString("en-IN")}</strong></div>
+    </div>
+
+    <div class="footer-sign">
+      <div>Generated on ${escapeHtml(new Date().toLocaleDateString("en-IN"))}</div>
+      <div class="sign-line">Authorized Signature</div>
+    </div>
+  </div>
+  <script>
+    window.onload = function () { window.print(); };
+  <\/script>
+</body>
+</html>`;
+
+    const win = window.open("", "_blank", "width=840,height=740");
+    if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        return;
+    }
+
+    // Fallback when pop-ups are blocked: download as a printable HTML receipt file
+    const safeFilePart = String(receiptNo).replace(/[^A-Za-z0-9_-]/g, "_");
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Fee_Receipt_${safeFilePart}.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 const loadFees = async () => {
     loading.value = true;
     try {
@@ -220,6 +482,12 @@ const loadFees = async () => {
         student.value = result.student || {};
         annualFee.value = Number(result.summary?.annual_fee || 0);
         bookFee.value = Number(result.summary?.book_fee || 0);
+        includeBookFeeFlag.value = Number(
+            result.summary?.include_book_fee ??
+            result.include_book_fee ??
+            result.student?.include_book_fee ??
+            0
+        );
         transportFee.value = Number(result.summary?.transport_fee || 0);
         discount.value = Number(result.summary?.discount || 0);
         discountAssignedBy.value =
@@ -240,7 +508,6 @@ const loadFees = async () => {
         paymentHistory.value = Array.isArray(result.payments)
             ? result.payments
             : [];
-        // console.log("Student :", student.value);// console.log("Breakdown :",feeBreakdown.value);// console.log("Payments :", paymentHistory.value);
     } catch (err) {
         console.error("Load Fees Error:", err);
         student.value = {};
@@ -252,6 +519,7 @@ const loadFees = async () => {
 };
 onMounted(() => {
     loadFees();
+    loadSchoolInfo();
 });
 </script>
 <style>
@@ -584,9 +852,41 @@ onMounted(() => {
     gap:10px;
     transition:.25s;
 }
-.download-btn:hover{
+.download-btn:hover:not(:disabled){
     background:#2563EB;
     color:#fff;
+}
+.download-btn:disabled{
+    opacity:0.55;
+    cursor:not-allowed;
+}
+.incl-badge{
+    display:inline-block;
+    margin-left:6px;
+    font-size:11px;
+    font-weight:600;
+    color:#2563EB;
+}
+.row-receipt-btn{
+    border:none;
+    background:#EEF4FF;
+    color:#2563EB;
+    width:34px;
+    height:34px;
+    border-radius:10px;
+    cursor:pointer;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    transition:.2s;
+}
+.row-receipt-btn:hover{
+    background:#2563EB;
+    color:#fff;
+}
+.empty-row{
+    text-align:center;
+    color:#94A3B8;
 }
 .pay-btn{
     border:none;
